@@ -76,17 +76,20 @@ class WebsocketHandlerV1(WebsocketHandler):
         try:
             await self._sign(data, signer)
         except SigningError as e:
-            if current_call > max_try:
-                raise
-            if 'Signature field with name appears to be filled already' in str(e):
+            if current_call <= max_try and 'Signature field with name appears to be filled already' in str(e):
                 data['signature_field_name'] = None
                 await self._try_sign(data, signer, current_call=current_call+1)
+                return
+            await self.manager.send_error(str(e), self.websocket)
+        except Exception as e:
+            await self.manager.send_error(str(e), self.websocket)
+            raise
 
     async def _sign(self, data, singer: signers.Signer):
         file_url = data['file_url']
         if file_url.startswith('blob:'):
             file_url = file_url.removeprefix('blob:')
-        response = requests.get(file_url, verify=False, stream=True)
+        response = requests.get(file_url, stream=True, timeout=60)
         if response.status_code != 200:
             await self.manager.send_error(f'download {file_url} error', self.websocket)
             return
@@ -137,11 +140,7 @@ class WebsocketHandlerV1(WebsocketHandler):
                 signer=singer,
                 timestamper=timestamper
             )
-            try:
-                output = await pdf_signer.async_sign_pdf(writer)
-            except Exception as e:
-                await self.manager.send_error(str(e), self.websocket)
-                raise
+            output = await pdf_signer.async_sign_pdf(writer)
             await self.manager.send_personal_json({
                 'action': 'sign_done',
                 'signature_field_name': signature_field_name,

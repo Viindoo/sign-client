@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 
 import version
+from app import origins
 _logger = logging.getLogger(__name__)
 
 app = FastAPI()
@@ -31,7 +32,8 @@ class ConnectionManager:
         self.active_connections.append(websocket)
 
     def disconnect(self, websocket: WebSocket):
-        self.active_connections.remove(websocket)
+        if websocket in self.active_connections:
+            self.active_connections.remove(websocket)
 
     async def send_personal_message(self, message: str, websocket: WebSocket):
         await websocket.send_text(message)
@@ -89,12 +91,42 @@ async def get_version():
     }
 
 
+def _origin_refusal(origin):
+    """Return the message for a browser page that may not use the client yet, else None.
+
+    Browsers always send the Origin header on a WebSocket, so a page of any website could
+    otherwise sign with the user's certificate. A client without Origin is not a browser."""
+    if origin is None:
+        return None
+    if origins.is_allowed(origin):
+        return None
+    normalized = origins.normalize(origin)
+    if not normalized:
+        return 'Viindoo Sign Client cannot be used from this page.'
+    state = origins.request_access(normalized)
+    if state == origins.ALLOWED:
+        return None
+    if state == origins.BUSY:
+        return 'The Viindoo Sign Client window is asking about another website. Answer it, then try again.'
+    if state == origins.DECLINED:
+        return (f'{normalized} was declined in the Viindoo Sign Client window. '
+                f'Try again in {origins.DECLINED_SECONDS // 60} minutes.')
+    return f'Allow {normalized} in the Viindoo Sign Client window, then try again.'
+
+
 @app.websocket("/ws/{api_version}/{client_id}")
 async def websocket_endpoint(websocket: WebSocket, api_version: str, client_id: int):
+    origin = websocket.headers.get('origin')
     await manager.connect(websocket)
     try:
         while True:
             data = await websocket.receive_json()
+            refusal = _origin_refusal(origin)
+            if refusal:
+                # the page shows this message to the user
+                await manager.send_error(refusal, websocket)
+                await websocket.close(code=1008)
+                break
             try:
                 handler = _get_websocket_handler(api_version, websocket)
                 await handler.process(data)
@@ -102,6 +134,8 @@ async def websocket_endpoint(websocket: WebSocket, api_version: str, client_id: 
                 await manager.send_error('Internal Server Error', websocket)
                 raise
     except WebSocketDisconnect:
+        pass
+    finally:
         manager.disconnect(websocket)
 
 
