@@ -2,8 +2,8 @@
 
 <div align="center">
 
-![Viindoo Sign Client](https://img.shields.io/badge/Version-0.1.0-blue.svg)
-![Python](https://img.shields.io/badge/Python-3.10-green.svg)
+![Viindoo Sign Client](https://img.shields.io/badge/Version-0.2.0-blue.svg)
+![Python](https://img.shields.io/badge/Python-3.10%20--%203.14-green.svg)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)
 
 **Digital Signing Application for Viindoo/Odoo Integration**
@@ -37,9 +37,10 @@
 
 ### Prerequisites
 
-- **Python 3.10** (automatically installed by our scripts)
-- **Internet connection** for initial setup
+- **Internet connection** for the installation
 - **USB Token/Smart Card** (for hardware-based signing)
+
+Python 3.10 - 3.14 is needed and is installed for you when the computer has none. No compiler or C++ Build Tools are needed.
 
 ### Installation
 
@@ -48,84 +49,43 @@ Choose your operating system:
 <details>
 <summary><strong>🪟 Windows</strong></summary>
 
-#### Installation Steps
+1. **Download** `Viindoo-Sign-Client-Setup.exe` from the latest [release](https://github.com/Viindoo/sign-client/releases)
+2. **Double-click** it. No administrator rights are needed. The installer sets up Python (when the computer has none) and the libraries, which takes a few minutes.
 
-1. **Install Python 3.10** from [python.org](https://www.python.org/downloads/release/python-31011/)
-   - Download the Windows installer (64-bit)
-   - **IMPORTANT**: During installation, check **"Add Python to PATH"**
-   - After installation, restart your terminal/command prompt
-
-2. **Install Microsoft C++ Build Tools** from [Visual Studio Downloads](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
-   - Download **"Build Tools"**
-   - During installation, select:
-     - **Desktop development with C++** (workload)
-     - **MSVC v143 - VS 2022 C++ x64/x86 build tools** (component)
-     - **Windows 11 SDK** (latest version)
-
-3. **Run the installer script**
-   - **Download** the latest release from [GitHub](https://github.com/Viindoo/sign-client/releases)
-   - **Extract** the ZIP file to your desired location
-   - **Navigate** to the `install_script` folder
-   - **Run** `windows.bat`
-   - The script will check prerequisites and set up the application
+Windows may show a SmartScreen warning because the installer is not code-signed yet: click **More info**, then **Run anyway**.
 
 #### After Installation
 
 - **Desktop Shortcut**: Click the "Viindoo Sign Client" icon
 - **Start Menu**: Search for "Viindoo Sign Client"
-- **Command Line**: `python3.10 main.py`
+- **Uninstall**: Settings > Apps > Viindoo Sign Client
+
+Without the installer: extract the ZIP file of the release and run `install_script\windows.bat`.
 
 </details>
 
 <details>
 <summary><strong>🐧 Linux (Ubuntu/Debian)</strong></summary>
 
-#### Automatic Installation (Recommended)
+1. **Download** the latest release from [GitHub](https://github.com/Viindoo/sign-client/releases) and **extract** it
+2. **Run** `bash install_script/linux.sh`
 
-1. **Download** the latest release from [GitHub](https://github.com/Viindoo/sign-client/releases)
-2. **Extract** the ZIP file to your desired location
-3. **Navigate** to the `install_script` folder
-4. **Run** `bash linux.sh`
-5. **Follow** the on-screen instructions
-
-#### Manual Installation
-
-1. Install Python 3.10 and dependencies:
-   ```bash
-   sudo apt update
-   sudo apt install software-properties-common
-   sudo add-apt-repository ppa:deadsnakes/ppa
-   sudo apt update
-   sudo apt install python3.10 python3.10-venv python3.10-tk
-   ```
-2. Run `python3.10 linux_installer.py` in the `install_script` folder
+The script uses the Python 3 of the system when it is 3.10 - 3.14 and installs Python 3.12 otherwise. It asks for your password only to install system packages (`python3-venv`, `python3-tk`).
 
 #### After Installation
 
 - **Applications Menu**: Search for "Viindoo Sign Client"
-- **Command Line**: `./bin.sh` or `python3.10 main.py`
+- **Command Line**: `./bin.sh`
 
 </details>
 
 <details>
 <summary><strong>🍎 macOS</strong></summary>
 
-#### Automatic Installation (Recommended)
+1. **Download** the latest release from [GitHub](https://github.com/Viindoo/sign-client/releases) and **extract** it
+2. **Run** `bash install_script/macos.sh`
 
-1. **Download** the latest release from [GitHub](https://github.com/Viindoo/sign-client/releases)
-2. **Extract** the ZIP file to your desired location
-3. **Navigate** to the `install_script` folder
-4. **Run** `bash macos.sh`
-5. **Follow** the on-screen instructions
-
-#### Manual Installation
-
-1. Install [Homebrew](https://brew.sh/) if not already installed
-2. Install Python 3.10 and dependencies:
-   ```bash
-   brew install python@3.10 python-tk@3.10 pkg-config
-   ```
-3. Run `python3.10 macos_installer.py` in the `install_script` folder
+The script uses the Python 3.12 - 3.14 of the system, or installs Python 3.13 with [Homebrew](https://brew.sh/).
 
 #### After Installation
 
@@ -143,10 +103,8 @@ Choose your operating system:
 <details>
 <summary><strong>🪟 Windows</strong></summary>
 
-1. **Navigate** to the `uninstall_script` folder
-2. **Run** `windows.bat`
-3. **Confirm** removal when prompted
-4. **Choose** what to keep or remove (data, virtual environment)
+- Installed with `Viindoo-Sign-Client-Setup.exe`: uninstall **Viindoo Sign Client** in Settings > Apps.
+- Installed from the ZIP file: run `uninstall_script\windows.bat` and confirm.
 
 </details>
 
@@ -203,19 +161,25 @@ This client integrates with the `viin_sign` Odoo module:
 3. **Launch** Viindoo Sign Client on user machines
 4. **Start** signing documents directly from Odoo
 
+### Allow your Odoo website
+
+The first time an Odoo website asks to sign, the client refuses and the Viindoo Sign Client window asks:
+**"Allow https://your-odoo.example.com to use the digital signatures of this computer?"**
+Click **Yes**, then sign again in Odoo. This stops other websites from signing with your certificates.
+The allowed websites are listed in the client window; select one and click **Remove** to take the permission back.
+
 ### API Endpoints
 
-The client exposes a WebSocket API for Odoo integration:
-
-- **Sign Document**: `POST /api/v1/sign`
-- **Get Certificates**: `GET /api/v1/certificates`
-- **Health Check**: `GET /api/v1/health`
+- `GET /version`: the version of the client
+- `WebSocket /ws/v1/{client_id}`: listing certificates and signing, used by `viin_sign`
 
 ---
 
 ## 🐛 Troubleshooting
 
 Check the log file at `data_dir/log.txt` for detailed error logs.
+
+When a release changes the libraries, the client installs them the next time it starts.
 
 ---
 
