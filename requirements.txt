@@ -1,8 +1,21 @@
-requests
-fastapi[standard]
-websockets==13.1
-pythonnet==3.0.3
-uvicorn
-pyHanko[pkcs11,image-support,opentype,xmp]==0.25.1
-PyKCS11==1.5.16
-Pillow==10.4.0
+# Direct dependencies, pinned for Python 3.10 - 3.14. Every package has a binary wheel
+# for these versions, so installing never needs a C/C++ compiler (pip --only-binary :all:).
+# Newer releases of fastapi, uvicorn, websockets, Pillow and pythonnet need Python 3.11+,
+# hence the two groups.
+requests==2.34.2
+PyKCS11==1.5.21
+# Windows only: the Windows certificate store is reached through pythonnet.
+pythonnet==3.1.0 ; sys_platform == 'win32' and python_version < '3.11'
+pythonnet==3.2.1 ; sys_platform == 'win32' and python_version >= '3.11'
+
+fastapi==0.162.5 ; python_version < '3.11'
+uvicorn==0.54.0 ; python_version < '3.11'
+websockets==16.1.1 ; python_version < '3.11'
+Pillow==12.3.0 ; python_version < '3.11'
+pyHanko[pkcs11,image-support]==0.38.0 ; python_version < '3.11'
+
+fastapi==0.165.0 ; python_version >= '3.11'
+uvicorn==0.55.0 ; python_version >= '3.11'
+websockets==17.4 ; python_version >= '3.11'
+Pillow==13.0.0 ; python_version >= '3.11'
+pyHanko[pkcs11,image-support]==0.38.2 ; python_version >= '3.11'
