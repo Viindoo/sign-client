@@ -19,8 +19,13 @@ fi
 
 echo "Removing application files..."
 
-# Remove desktop entry from /usr/share/applications
-if [[ -f "/usr/share/applications/viin_sign.desktop" ]]; then
+# Remove the Applications menu entry of the current user
+if [[ -f "$HOME/.local/share/applications/viin_sign.desktop" ]]; then
+    echo "Removing desktop entry..."
+    rm -f "$HOME/.local/share/applications/viin_sign.desktop"
+    echo "✓ Desktop entry removed"
+# Remove the system-wide desktop entry of a version before 0.2.0
+elif [[ -f "/usr/share/applications/viin_sign.desktop" ]]; then
     echo "Removing desktop entry..."
     sudo rm -f "/usr/share/applications/viin_sign.desktop"
     echo "✓ Desktop entry removed"
@@ -87,7 +92,7 @@ echo ""
 echo "=== Uninstall completed successfully! ==="
 echo ""
 echo "The following items have been removed:"
-echo "- Desktop entry from /usr/share/applications"
+echo "- Applications menu entry"
 echo "- Application data directory"
 echo "- Python virtual environment"
 echo "- System-wide installation (if any)"
@@ -95,8 +100,5 @@ echo "- Command line symlink (if any)"
 echo "- Systemd service (if any)"
 echo "- Cron job (if any)"
 echo ""
-echo "Note: Python 3.10 and system packages are kept installed as they might be used by other applications."
-echo "If you want to remove them as well, you can run:"
-echo "  sudo apt remove python3.10 python3.10-venv python3.10-tk"
-echo "  sudo apt autoremove"
+echo "Note: Python and system packages are kept installed as they might be used by other applications."
 echo ""
