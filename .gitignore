@@ -31,6 +31,8 @@ _build/
 # dotfiles
 .*
 !.gitignore
+!.gitattributes
+!.github/
 !.mailmap
 # compiled python files
 *.py[co]

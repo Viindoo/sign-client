@@ -1,0 +1,42 @@
+name: Release
+
+# Builds Viindoo-Sign-Client-Setup.exe for a tag (v0.2.0 or 0.2.0) and attaches it to the release of that tag.
+on:
+  push:
+    tags:
+      - 'v*'
+      - '[0-9]*'
+
+permissions:
+  contents: write
+
+jobs:
+  setup-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag matches version.py
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path version.py -Pattern "__version__ = '(.*)'").Matches[0].Groups[1].Value
+          $tag = "${{ github.ref_name }}".TrimStart('v')
+          if ($tag -ne $version) { throw "The tag $tag does not match version.py ($version)" }
+          "VERSION=$version" >> $env:GITHUB_ENV
+      - name: Build Viindoo-Sign-Client-Setup.exe
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VERSION" installer\viindoo-sign-client.iss
+          if ($LASTEXITCODE -ne 0) { throw 'ISCC failed' }
+      - name: Attach it to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "${{ github.ref_name }}" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload "${{ github.ref_name }}" dist\Viindoo-Sign-Client-Setup.exe --clobber
+          } else {
+            # the updater of installed clients compares the release name with their version
+            gh release create "${{ github.ref_name }}" dist\Viindoo-Sign-Client-Setup.exe --title "$env:VERSION" --generate-notes
+          }

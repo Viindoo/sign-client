@@ -73,9 +73,7 @@ echo - Application data directory
 echo - Python virtual environment
 echo - Registry entries (if any)
 echo.
-echo Note: Python 3.10 and Microsoft Visual C++ are kept installed as they might be used by other applications.
-echo If you want to remove them as well, you can uninstall them from:
-echo - Microsoft Store (for Python 3.10)
-echo - Add or Remove Programs (for Visual C++)
+echo Note: Python is kept installed as it might be used by other applications.
+echo If you want to remove it as well, uninstall it from Add or Remove Programs.
 echo.
 pause
