@@ -30,7 +30,6 @@ class Updater:
                     'version': version_data['name'],
                     'description': version_data['body'],
                     'download_link': version_data['zipball_url'],
-                    'update_lib': False,
                 }
             else:
                 return False, {}
@@ -137,7 +136,5 @@ class Updater:
             raise e
         finally:
             self._delete(backup_path)
-        callback('Updating: 80%')
-        if updating_data.get('update_lib'):
-            os.system(f'{utils.python_venv_exec_path} -m pip install -r "{utils.requirements_path}"')
+        # the libraries of a new requirements.txt are installed when the app starts again
         callback('Updating: 100%')

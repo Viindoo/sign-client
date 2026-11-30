@@ -1,1 +1,2 @@
-.venv/bin/python3.10 main.py
+#!/bin/bash
+cd "$(dirname "$0")" && exec .venv/bin/python main.py
