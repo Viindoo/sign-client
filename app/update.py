@@ -1,18 +1,63 @@
 import os
+import re
 import shutil
 import zipfile
 
 import requests
 import logging
-from requests.exceptions import ConnectionError, HTTPError
 
 import version
-from app import utils
+from app import datafiles, utils
 
 _logger = logging.getLogger(__name__)
 
 UPDATE_URL = 'https://api.github.com/repos/Viindoo/sign-client/releases/latest'
 EXCLUDE_IN_BACKUP_RESTORE = ['data_dir', '.venv', '.git', '__pycache__']
+REQUEST_TIMEOUT = 15  # seconds, GitHub must never keep a check waiting for long
+
+# The release notes of a required update contain this marker alone on a line (see README, "Releasing").
+REQUIRED_MARKER_RE = re.compile(r'^[ \t]*\[[ \t]*required[-_ \t]?update[ \t]*\][ \t\r]*$', re.IGNORECASE | re.MULTILINE)
+REQUIRED_FILE = 'required_update.json'  # the window process tells the API process through it
+
+_VERSION_RE = re.compile(r'^v?(\d+(?:\.\d+)*)$')
+
+
+def parse_version(text):
+    """Return the numbers of a version ('v0.10.0' -> (0, 10, 0)), or None when it is not one."""
+    match = _VERSION_RE.match((text or '').strip())
+    return tuple(int(part) for part in match.group(1).split('.')) if match else None
+
+
+def is_newer(candidate, current):
+    """True when the version `candidate` is higher than `current`, comparing the numbers (0.10.0 > 0.2.0)."""
+    new, old = parse_version(candidate), parse_version(current)
+    if new is None or old is None:
+        return False
+    size = max(len(new), len(old))
+    return new + (0,) * (size - len(new)) > old + (0,) * (size - len(old))
+
+
+def is_required(release_notes):
+    """True when the maintainers marked the release as a required update."""
+    return bool(REQUIRED_MARKER_RE.search(release_notes or ''))
+
+
+def required_update():
+    """The version of the required update this client has not installed yet, else None.
+
+    The window process remembers it after each check and the API process refuses to sign
+    while there is one. A check that fails never sets it, and installing the version ends it."""
+    data = datafiles.read(REQUIRED_FILE)
+    required = data.get('version') if isinstance(data, dict) else None
+    return required if isinstance(required, str) and is_newer(required, version.__version__) else None
+
+
+def _remember_required(required_version):
+    if required_version:
+        if required_update() != required_version:
+            datafiles.write(REQUIRED_FILE, {'version': required_version})
+    else:
+        datafiles.remove(REQUIRED_FILE)
 
 
 class Updater:
@@ -21,21 +66,34 @@ class Updater:
         self.update_url = data.get('update_url', UPDATE_URL)
 
     def get_updating_data(self):
+        """Return (True, release data) when a newer release exists, else (False, {})."""
         try:
-            res = requests.get(self.update_url)
+            res = requests.get(self.update_url, timeout=REQUEST_TIMEOUT, headers={'Accept': 'application/vnd.github+json'})
             res.raise_for_status()
-            version_data = res.json()
-            if version_data['name'] != version.__version__:
+            release = res.json()
+            latest = release.get('tag_name') if parse_version(release.get('tag_name')) else release['name']
+            if parse_version(latest) is None:
+                raise ValueError(f'the latest release has no version number: {latest!r}')
+            notes = release.get('body') or ''
+            if is_newer(latest, version.__version__):
                 return True, {
-                    'version': version_data['name'],
-                    'description': version_data['body'],
-                    'download_link': version_data['zipball_url'],
+                    'version': latest.strip().lstrip('v'),
+                    'description': notes,
+                    'download_link': release['zipball_url'],
+                    'required': is_required(notes),
                 }
-            else:
-                return False, {}
-        except (ConnectionRefusedError, ConnectionError, HTTPError):
-            _logger.error('cannot connect to base url to get updating information')
+            return False, {}
+        except (requests.RequestException, ValueError, KeyError, AttributeError) as e:
+            _logger.error('cannot get the updating information: %s', e)
             raise
+
+    def check(self):
+        """get_updating_data, then remember whether the update found is a required one.
+
+        Nothing is remembered when the check fails: offline never blocks signing."""
+        available, data = self.get_updating_data()
+        _remember_required(data['version'] if available and data['required'] else None)
+        return available, data
 
     @classmethod
     def _delete(cls, path):

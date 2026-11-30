@@ -1,4 +1,6 @@
+import queue
 import threading
+import time
 import traceback
 import logging
 import tkinter as tk
@@ -12,12 +14,26 @@ root = tk.Tk()
 updater = update.Updater({'update_url': 'https://api.github.com/repos/Viindoo/sign-client/releases/latest'})
 _logger = logging.getLogger(__name__)
 
+UPDATE_CHECK_SECONDS = 12 * 60 * 60  # between two checks of the latest release
+UPDATE_FIRST_CHECK_SECONDS = 3  # the first check, once the window is shown
+UPDATE_RETRY_SECONDS = 30 * 60  # after a check that failed: offline, GitHub unreachable or rate limited
+POLL_UPDATES_MS = 500
+
 
 class ViinSignUI:
     def __init__(self, data=None):
         data = data or {}
         self._root = root
         self._reviewing = False
+        # Tk is used by the main thread only: other threads leave what the window must do here
+        self._events = queue.SimpleQueue()
+        self._check_thread = None
+        self._checking = False
+        self._updating = False
+        self._asking_update = False
+        self._next_check = time.monotonic() + UPDATE_FIRST_CHECK_SECONDS
+        self._update = None  # the data of the newer release, when there is one
+        self._installed = None  # the version installed by this window, it runs after a restart
         self.window_width = data.get('window_width', 500)
         self.window_height = data.get('window_height', 400)
         self.min_width = data.get('min_width', self.window_width)
@@ -60,26 +76,13 @@ class ViinSignUI:
         )
         btn_stop_start.pack(pady=5)
 
-        def _check_for_update():
-            try:
-                is_need_update, data = updater.get_updating_data()
-            except Exception as e:
-                messagebox.showerror('error', str(e))
-                return
-
-            if not is_need_update:
-                messagebox.showinfo('Information', 'You have installed the latest version')
-            else:
-                message = f"New version: {data['version']}\n" +\
-                          f"Description: {data['description']}\n" +\
-                          f"Do you want to update?"
-                if messagebox.askokcancel("Check for update", message):
-                    self._update_with_progress_ui(data)
-        btn_check_for_update = tk.Button(text="Check for update", command=_check_for_update)
+        btn_check_for_update = tk.Button(text="Check for update", command=lambda: self._start_check(manual=True))
         btn_check_for_update.pack(pady=5)
+        self._render_update_banner(after=btn_check_for_update)
 
         self._render_allowed_websites()
         self._poll_origins()
+        self._poll_updates()
 
     def _render_allowed_websites(self):
         frame = tk.LabelFrame(self._root, text="Websites allowed to sign with this computer")
@@ -125,7 +128,118 @@ class ViinSignUI:
                 self._reviewing = False
         self._root.after(1000, self._poll_origins)
 
+    def _render_update_banner(self, after):
+        """What the window says about a newer release, with the button to install it."""
+        self._banner_after = after
+        self._banner = tk.Frame(self._root)
+        self._banner_label = tk.Label(self._banner, wraplength=self.window_width - 40)
+        self._banner_label.pack()
+        self._banner_button = tk.Button(self._banner, text="Update now", command=self._update_now)
+        self._banner_button.pack(pady=3)
+
+    def _refresh_update_banner(self):
+        required = update.required_update()
+        if self._installed:
+            text, color, button = f"Version {self._installed} is installed. Restart Viindoo Sign Client to use it.", 'black', False
+        elif required or (self._update and self._update['required']):
+            target = (self._update or {}).get('version') or required
+            text = f"Update to version {target} is required: signing is paused until you install it."
+            color, button = 'red', True
+        elif self._update:
+            text, color, button = f"Version {self._update['version']} is available.", 'black', True
+        else:
+            text, color, button = '', 'black', False
+        if not text:
+            self._banner.pack_forget()
+            return
+        self._banner_label.config(text=text, fg=color)
+        if button:
+            self._banner_button.pack(pady=3)
+        else:
+            self._banner_button.pack_forget()
+        if not self._banner.winfo_manager():
+            self._banner.pack(after=self._banner_after, pady=5)
+
+    def _drain_events(self):
+        while True:
+            try:
+                event = self._events.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                event()
+            except Exception:
+                _logger.exception('Cannot show the result of a background task')
+
+    def _poll_updates(self):
+        """Check the latest release on start and every 12 hours, and show what the checks found."""
+        self._drain_events()
+        if not self._checking and not self._updating and time.monotonic() >= self._next_check:
+            self._start_check()
+        self._refresh_update_banner()
+        self._root.after(POLL_UPDATES_MS, self._poll_updates)
+
+    def _start_check(self, manual=False):
+        if self._checking:
+            return
+        self._checking = True
+        self._check_thread = threading.Thread(target=self._check_worker, args=(manual,), daemon=True)
+        self._check_thread.start()
+
+    def _check_worker(self, manual):
+        """Runs in a thread: it waits for GitHub, so it must not touch the window."""
+        try:
+            available, data = updater.check()
+        except Exception as error:
+            self._events.put(lambda error=error: self._on_check_failed(error, manual))
+        else:
+            self._events.put(lambda: self._on_checked(available, data, manual))
+
+    def _on_check_failed(self, error, manual):
+        self._checking = False
+        self._next_check = time.monotonic() + UPDATE_RETRY_SECONDS
+        _logger.warning('Cannot check for a new version, retry later: %s', error)
+        if manual:
+            messagebox.showerror('error', str(error))
+
+    def _on_checked(self, available, data, manual):
+        self._checking = False
+        self._next_check = time.monotonic() + UPDATE_CHECK_SECONDS
+        self._update = data if available else None
+        self._refresh_update_banner()
+        if available:
+            if data['version'] != self._installed:
+                self._offer_update(data)
+        elif manual:
+            messagebox.showinfo('Information', 'You have installed the latest version')
+
+    def _offer_update(self, data):
+        """Ask to install the newer release. Postponing asks again at the next check."""
+        if self._asking_update or self._updating:
+            return
+        self._asking_update = True
+        try:
+            self._root.deiconify()
+            self._root.lift()
+            message = f"Version {data['version']} is available. Update now?"
+            if data['required']:
+                message += "\n\nThis update is required: signing is paused until you install it."
+            install = messagebox.askyesno("Viindoo Sign Client", message)
+        finally:
+            self._asking_update = False
+        if install:
+            self._update_with_progress_ui(data)
+
+    def _update_now(self):
+        if self._update:
+            self._update_with_progress_ui(self._update)
+        else:
+            self._start_check(manual=True)  # the window was opened with a required update known and no release data yet
+
     def _update_with_progress_ui(self, updating_data):
+        if self._updating:
+            return
+        self._updating = True
         progress_window = tk.Toplevel(self._root)
         progress_window.title("Updating...")
         progress_window.geometry("300x150")
@@ -134,20 +248,27 @@ class ViinSignUI:
         progress_label.pack(pady=10)
 
         def update_progress_message(message):
-            progress_label.config(text=message)
-            progress_window.update_idletasks()
+            # called by the update thread
+            self._events.put(lambda: progress_label.config(text=message))
+
+        def finish(failure):
+            progress_window.destroy()
+            self._updating = False
+            if failure is not None:
+                messagebox.showerror("Update", f"Update failed: {failure}")
+            else:
+                self._installed = updating_data['version']
+                self._refresh_update_banner()
+                messagebox.showinfo("Update", "The update has been completed. Please restart this app to finish.")
 
         def run_update():
             try:
                 updater.update(updating_data, callback=update_progress_message)
-                update_progress_message("Update completed successfully!")
-                messagebox.showinfo("Update", "The update has been completed. Please restart this app to finish.")
-            except Exception as e:
-                update_progress_message(f"Update failed: {str(e)}")
-                messagebox.showerror("Update", f"Update failed: {str(e)}")
+            except Exception as error:
                 _logger.error(traceback.format_exc())
-            finally:
-                progress_window.destroy()
+                self._events.put(lambda error=error: finish(error))
+            else:
+                self._events.put(lambda: finish(None))
 
         threading.Thread(target=run_update).start()
 

@@ -11,7 +11,7 @@ import uvicorn
 import version
 from websockets.sync.client import connect
 
-from app import origins, utils
+from app import datafiles, origins, update, utils
 from app.web_api import server_service
 
 ODOO = 'https://odoo.example.com'
@@ -26,7 +26,7 @@ def _free_port():
         return s.getsockname()[1]
 
 
-class OriginGuardTest(unittest.TestCase):
+class ApiTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.port = _free_port()
@@ -57,6 +57,8 @@ class OriginGuardTest(unittest.TestCase):
             ws.send(json.dumps(request))
             return json.loads(ws.recv(timeout=10))
 
+
+class OriginGuardTest(ApiTestCase):
     def test_a_website_not_allowed_is_refused_and_nothing_runs(self):
         answer = self._ask(ODOO)
         self.assertEqual(answer, {'error': f'Allow {ODOO} in the Viindoo Sign Client window, then try again.'})
@@ -113,3 +115,64 @@ class OriginGuardTest(unittest.TestCase):
         res = requests.get(f'http://127.0.0.1:{self.port}/version', headers={'Origin': 'https://evil.example.org'})
         self.assertEqual(res.json(), {'version': version.__version__})
         self.assertIn(res.headers['access-control-allow-origin'], ('*', 'https://evil.example.org'))
+
+
+class RequiredUpdateGuardTest(ApiTestCase):
+    """The window leaves a required update in data_dir: the API refuses to sign until it is installed."""
+    REFUSAL = 'Update Viindoo Sign Client to 9.9.9: open its window and click Update.'
+
+    def setUp(self):
+        super().setUp()
+        origins.allow(ODOO)
+
+    def _require(self, number='9.9.9'):
+        datafiles.write(update.REQUIRED_FILE, {'version': number})
+
+    def test_signing_is_refused_while_a_required_update_is_pending(self):
+        self._require()
+        self.assertEqual(self._ask(ODOO), {'error': self.REFUSAL})
+
+    def test_the_certificates_are_not_listed_while_a_required_update_is_pending(self):
+        self._require()
+        for action in ('get_windows_certs', 'pkcs11_path_get_all_certs_and_token_info'):
+            self.assertEqual(self._ask(ODOO, {'action': action}), {'error': self.REFUSAL}, action)
+
+    def test_a_program_that_is_not_a_browser_is_refused_too(self):
+        self._require()
+        self.assertEqual(self._ask(None), {'error': self.REFUSAL})
+
+    def test_an_open_connection_stops_when_the_requirement_appears(self):
+        with connect(f'ws://127.0.0.1:{self.port}/ws/v1/1', origin=ODOO, open_timeout=10) as ws:
+            ws.send(json.dumps(PROBE))
+            self.assertEqual(json.loads(ws.recv(timeout=10)), {'error': PROBE_ANSWER})
+            self._require()
+            ws.send(json.dumps(PROBE))
+            self.assertEqual(json.loads(ws.recv(timeout=10)), {'error': self.REFUSAL})
+
+    def test_signing_works_again_once_the_required_version_is_installed(self):
+        self._require()
+        with mock.patch.object(version, '__version__', '9.9.9'):
+            self.assertEqual(self._ask(ODOO), {'error': PROBE_ANSWER})
+
+    def test_signing_works_when_nothing_is_required(self):
+        self.assertEqual(self._ask(ODOO), {'error': PROBE_ANSWER})
+
+    def _check_release(self, body='', **failure):
+        release = mock.Mock()
+        release.json.return_value = {'tag_name': 'v9.9.9', 'name': '9.9.9', 'body': body, 'zipball_url': 'z'}
+        with mock.patch.object(update.requests, 'get', return_value=release, **failure):
+            update.Updater().check()
+
+    def test_a_required_release_found_by_a_check_refuses_signing(self):
+        self._check_release('Security fix\n\n[required-update]')
+        self.assertEqual(self._ask(ODOO), {'error': self.REFUSAL})
+
+    def test_a_newer_release_that_is_not_required_never_refuses_signing(self):
+        self._check_release('A new feature')
+        self.assertEqual(self._ask(ODOO), {'error': PROBE_ANSWER})
+
+    def test_signing_is_not_refused_when_github_cannot_be_reached(self):
+        with mock.patch.object(update.requests, 'get', side_effect=requests.ConnectionError('offline')):
+            with self.assertRaises(requests.ConnectionError):
+                update.Updater().check()
+        self.assertEqual(self._ask(ODOO), {'error': PROBE_ANSWER})

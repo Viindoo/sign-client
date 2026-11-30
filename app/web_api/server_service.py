@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 
 import version
-from app import origins
+from app import origins, update
 _logger = logging.getLogger(__name__)
 
 app = FastAPI()
@@ -114,6 +114,17 @@ def _origin_refusal(origin):
     return f'Allow {normalized} in the Viindoo Sign Client window, then try again.'
 
 
+def _update_refusal():
+    """Return the message for a required update that is not installed yet, else None.
+
+    The window checks the releases and leaves the answer in a file: while the maintainers
+    require a newer version, nothing signs and no certificate is listed. The page shows the message."""
+    required = update.required_update()
+    if required:
+        return f'Update Viindoo Sign Client to {required}: open its window and click Update.'
+    return None
+
+
 @app.websocket("/ws/{api_version}/{client_id}")
 async def websocket_endpoint(websocket: WebSocket, api_version: str, client_id: int):
     origin = websocket.headers.get('origin')
@@ -121,7 +132,7 @@ async def websocket_endpoint(websocket: WebSocket, api_version: str, client_id: 
     try:
         while True:
             data = await websocket.receive_json()
-            refusal = _origin_refusal(origin)
+            refusal = _origin_refusal(origin) or _update_refusal()
             if refusal:
                 # the page shows this message to the user
                 await manager.send_error(refusal, websocket)
