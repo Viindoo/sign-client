@@ -1,0 +1,218 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    name: Linux, Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.11', '3.12', '3.13', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install system tools
+        run: sudo apt-get update && sudo apt-get install -y softhsm2 opensc openssl xvfb
+      - name: Build the environment with bootstrap
+        run: |
+          # only the Python of the matrix is visible, as on a PC that has just this one
+          PATH="$(dirname "$(command -v python)")" python app/bootstrap.py
+          test "$(.venv/bin/python -c 'import sys; print("%d.%d" % sys.version_info[:2])')" = "${{ matrix.python }}"
+          test -f .venv/requirements.sha256
+      - name: Unit tests
+        run: xvfb-run -a .venv/bin/python -m unittest discover -t . -s tests -v
+      - name: Sign a PDF with a software USB token
+        run: |
+          source tests/ci/softhsm.sh "$RUNNER_TEMP/hsm"
+          .venv/bin/python tests/e2e_sign.py pkcs11 --module "$PKCS11_MODULE" --pin 1234 --subject "Viindoo Test Signer"
+      - name: Start the application and read its version
+        run: |
+          xvfb-run -a .venv/bin/python main.py &
+          for i in $(seq 60); do curl -fs http://localhost:8169/version && break; sleep 1; done
+          curl -fs http://localhost:8169/version | grep "$(sed -n "s/__version__ = '\(.*\)'/\1/p" version.py)"
+          pkill -f "python main.py" || true
+
+  linux-script:
+    name: Linux, install script on the system Python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system tools
+        run: sudo apt-get update && sudo apt-get install -y softhsm2 opensc openssl xvfb
+      - name: Run linux.sh
+        run: bash install_script/linux.sh
+      - name: Sign a PDF with a software USB token
+        run: |
+          source tests/ci/softhsm.sh "$RUNNER_TEMP/hsm"
+          .venv/bin/python tests/e2e_sign.py pkcs11 --module "$PKCS11_MODULE" --pin 1234 --subject "Viindoo Test Signer"
+      - name: The Applications menu entry is installed for the user
+        run: grep -q "^Exec=.*main.py" ~/.local/share/applications/viin_sign.desktop
+
+  upgrade:
+    name: Upgrade from 0.1.0
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Install system tools
+        run: sudo apt-get update && sudo apt-get install -y softhsm2 opensc openssl xvfb
+      - name: Install 0.1.0 the way it was installed
+        run: |
+          mkdir "$RUNNER_TEMP/client"
+          git archive eabc701 | tar -x -C "$RUNNER_TEMP/client"
+          cd "$RUNNER_TEMP/client"
+          python -m venv .venv
+          # PyKCS11 1.5.16 has no wheel for Python 3.10 and does not build with the current compiler
+          sed -i 's/^PyKCS11==.*/PyKCS11/' requirements.txt
+          .venv/bin/python -m pip install -r requirements.txt
+          mkdir data_dir
+          chmod 777 data_dir  # how 0.1.0 created it
+          grep __version__ version.py
+      - name: Replace the code by this version, as the updater does
+        run: |
+          cd "$RUNNER_TEMP/client"
+          git -C "$GITHUB_WORKSPACE" archive HEAD | tar -x -C .
+          test ! -f .venv/requirements.sha256
+          .venv/bin/python -m pip freeze | grep -i '^websockets=='
+      - name: The first start installs the new libraries
+        run: |
+          cd "$RUNNER_TEMP/client"
+          xvfb-run -a .venv/bin/python main.py &
+          for i in $(seq 180); do curl -fs http://localhost:8169/version && break; sleep 1; done
+          pkill -f "python main.py" || true
+          test -f .venv/requirements.sha256
+          test "$(stat -c %a data_dir)" = 700
+          .venv/bin/python -m pip freeze | grep -i '^websockets==16.1.1'
+          .venv/bin/python -m pip freeze | grep -i '^fastapi==0.162.5'
+      - name: Sign a PDF
+        run: |
+          cd "$RUNNER_TEMP/client"
+          source tests/ci/softhsm.sh "$RUNNER_TEMP/hsm"
+          .venv/bin/python tests/e2e_sign.py pkcs11 --module "$PKCS11_MODULE" --pin 1234 --subject "Viindoo Test Signer"
+
+  windows:
+    name: Windows, ${{ matrix.python == 'none' && 'no Python installed' || format('Python {0}', matrix.python) }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.14', 'none']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        if: matrix.python != 'none'
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Run windows.ps1
+        shell: pwsh
+        run: |
+          . tests/ci/hide_pythons.ps1
+          powershell -NoProfile -ExecutionPolicy Bypass -File install_script/windows.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'windows.ps1 failed' }
+          foreach ($shortcut in "$([Environment]::GetFolderPath('Desktop'))\Viindoo Sign Client.lnk", "$([Environment]::GetFolderPath('Programs'))\Viindoo Sign Client.lnk") {
+            if (-not (Test-Path $shortcut)) { throw "Missing $shortcut" }
+          }
+          .venv\Scripts\python.exe -c "import sys; print(sys.version)"
+          if ('${{ matrix.python }}' -eq 'none') {
+            if (-not (Test-Path "$env:LOCALAPPDATA\Programs\Python\Python314\python.exe")) { throw 'Python was not installed' }
+            .venv\Scripts\python.exe -c "import sys; assert sys.version_info[:2] == (3, 14), sys.version"
+          } else {
+            .venv\Scripts\python.exe -c "import sys; assert '%d.%d' % sys.version_info[:2] == '${{ matrix.python }}', sys.version"
+          }
+      - name: Unit tests
+        run: .venv\Scripts\python.exe -m unittest discover -t . -s tests -v
+      - name: Sign a PDF with a certificate of the Windows store
+        shell: pwsh
+        run: |
+          New-SelfSignedCertificate -Subject 'CN=Viindoo Test Signer' -CertStoreLocation Cert:\CurrentUser\My `
+            -KeyAlgorithm RSA -KeyLength 2048 -KeyUsage DigitalSignature, NonRepudiation -KeySpec Signature `
+            -Provider 'Microsoft Enhanced RSA and AES Cryptographic Provider' | Out-Null
+          .venv\Scripts\python.exe tests\e2e_sign.py windows --subject 'Viindoo Test Signer'
+          if ($LASTEXITCODE -ne 0) { throw 'e2e failed' }
+      - name: The zip package installer works too
+        shell: cmd
+        run: |
+          rmdir /s /q .venv
+          call install_script\windows.bat < nul
+          .venv\Scripts\python.exe -c "import fastapi, PyKCS11, clr"
+
+  windows-setup:
+    name: Windows, Setup.exe on a PC without Python
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Viindoo-Sign-Client-Setup.exe
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          $version = (Select-String -Path version.py -Pattern "__version__ = '(.*)'").Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" installer\viindoo-sign-client.iss
+          if ($LASTEXITCODE -ne 0) { throw 'ISCC failed' }
+          Get-Item dist\Viindoo-Sign-Client-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Viindoo-Sign-Client-Setup
+          path: dist/Viindoo-Sign-Client-Setup.exe
+      - name: Install silently
+        shell: pwsh
+        run: |
+          . tests/ci/hide_pythons.ps1
+          $process = Start-Process dist\Viindoo-Sign-Client-Setup.exe -Wait -PassThru `
+            -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$env:RUNNER_TEMP\setup.log"
+          Get-Content "$env:TEMP\viindoo-sign-client-install.log" -ErrorAction SilentlyContinue
+          if ($process.ExitCode -ne 0) { throw "Setup exited with $($process.ExitCode)" }
+          $app = "$env:LOCALAPPDATA\Programs\Viindoo Sign Client"
+          foreach ($path in "$app\main.py", "$app\.venv\Scripts\python.exe", "$([Environment]::GetFolderPath('Desktop'))\Viindoo Sign Client.lnk") {
+            if (-not (Test-Path $path)) { throw "Missing $path" }
+          }
+      - name: Start the installed application and read its version
+        shell: pwsh
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Viindoo Sign Client"
+          Start-Process wscript.exe -ArgumentList "`"$app\run_hidden.vbs`""
+          $expected = (Select-String -Path version.py -Pattern "__version__ = '(.*)'").Matches[0].Groups[1].Value
+          $answer = $null
+          foreach ($i in 1..90) {
+            try { $answer = Invoke-RestMethod http://localhost:8169/version; break } catch { Start-Sleep 1 }
+          }
+          if ($answer.version -ne $expected) { Get-Content "$app\data_dir\log.txt" -ErrorAction SilentlyContinue; throw "version is '$($answer.version)'" }
+          Write-Host "Running version $($answer.version)"
+      - name: Uninstall silently
+        shell: pwsh
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Viindoo Sign Client"
+          Start-Process "$app\unins000.exe" -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          foreach ($i in 1..60) { if (-not (Test-Path $app)) { break }; Start-Sleep 1 }
+          if (Test-Path $app) { Get-ChildItem $app -Recurse -Force | Select-Object -First 40 -ExpandProperty FullName; throw 'The application folder is still there' }
+          if (Test-Path "$([Environment]::GetFolderPath('Desktop'))\Viindoo Sign Client.lnk") { throw 'The shortcut is still there' }
+          $running = $false
+          try { Invoke-RestMethod http://localhost:8169/version -TimeoutSec 3 | Out-Null; $running = $true } catch { }
+          if ($running) { throw 'The client still runs' }
+
+  macos:
+    name: macOS, Python 3.13
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Run macos.sh
+        run: bash install_script/macos.sh
+      - name: Unit tests
+        run: .venv/bin/python -m unittest discover -t . -s tests -v
+      - name: Start the API and read its version
+        run: |
+          .venv/bin/python -c "from app.web_api import server_service as s; s.start_api_service(new_process=False)" &
+          for i in $(seq 60); do curl -fs http://localhost:8169/version && break; sleep 1; done
+          curl -fs http://localhost:8169/version | grep "$(sed -n "s/__version__ = '\(.*\)'/\1/p" version.py)"
