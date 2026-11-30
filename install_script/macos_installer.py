@@ -1,34 +1,16 @@
 import os
 import platform
-import stat
 import sys
 import shutil
 
 # Add parent directory to path to import app.utils
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import utils
+from app import bootstrap, utils
 
 def is_macos():
     """Check if running on macOS"""
     return platform.system() == 'Darwin'
-
-def create_python_venv():
-    """Create Python virtual environment and install dependencies"""
-    if os.path.exists(utils.python_venv_path):
-        print('Python venv already exists, skipping...')
-        return
-    
-    print('Creating Python virtual environment...')
-    os.system(f"python3.10 -m venv '{utils.python_venv_path}'")
-    
-    print('Upgrading pip and setuptools...')
-    os.system(f"{utils.python_venv_exec_path} -m pip install --upgrade pip setuptools")
-    
-    print('Installing Python dependencies...')
-    os.system(f"{utils.python_venv_exec_path} -m pip install -r '{utils.requirements_path}'")
-    
-    print('Python virtual environment created successfully!')
 
 def create_app_bundle():
     """Create macOS App Bundle (.app) for Applications folder"""
@@ -153,23 +135,6 @@ def create_launchd_plist():
     print(f'LaunchAgent plist created at: {plist_path}')
     print('Note: To enable auto-start, run: launchctl load ~/Library/LaunchAgents/com.viindoo.signclient.plist')
 
-def make_datadir():
-    """Create data directory and log file"""
-    if os.path.exists(utils.data_dir_path):
-        print('Data directory already exists, skipping...')
-        return
-    
-    print('Creating data directory...')
-    os.makedirs(utils.data_dir_path, exist_ok=True)
-    utils.create_file(utils.log_path)
-    
-    # Set appropriate permissions
-    if os.name == 'posix':
-        os.chmod(utils.data_dir_path, stat.S_IRWXU | stat.S_IRWXG | stat.S_IRWXO)
-        os.chmod(utils.log_path, stat.S_IRWXU | stat.S_IRWXG | stat.S_IRWXO)
-    
-    print('Data directory created successfully!')
-
 def create_symlink():
     """Create symlink in /usr/local/bin for easy command line access"""
     if not is_macos():
@@ -188,8 +153,8 @@ def create_symlink():
         print(f'Symlink created: {symlink_path} -> {script_path}')
         print('You can now run the application with: viin-sign-client')
         
-    except PermissionError:
-        print('Warning: Could not create symlink in /usr/local/bin (permission denied)')
+    except OSError:
+        print('Warning: Could not create symlink in /usr/local/bin')
         print('You can still run the application using ./bin.sh or from Applications folder')
 
 def main():
@@ -199,14 +164,12 @@ def main():
     print()
     
     try:
-        # Create Python virtual environment
-        create_python_venv()
+        # Create the Python virtual environment and the data directory
+        result = bootstrap.main()
+        if result:
+            sys.exit(result)
         print()
-        
-        # Create data directory
-        make_datadir()
-        print()
-        
+
         # Create macOS App Bundle
         if is_macos():
             create_app_bundle()
