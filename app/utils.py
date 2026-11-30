@@ -19,7 +19,14 @@ def create_file(path):
 
 
 def ensure_data_dir():
-    """Create data_dir and its log file."""
-    os.makedirs(data_dir_path, exist_ok=True)
+    """Create data_dir and its log file. On posix only the owner can use data_dir, because it holds
+    the websites allowed to sign. On Windows data_dir is in the user's own install folder under
+    %LOCALAPPDATA%, which other users cannot write, so no ACL change is needed."""
+    os.makedirs(data_dir_path, mode=0o700, exist_ok=True)
+    if os.name == 'posix':
+        try:
+            os.chmod(data_dir_path, 0o700)
+        except OSError:
+            pass  # not our directory: origins.py then trusts nothing in it
     if not os.path.exists(log_path):
         create_file(log_path)

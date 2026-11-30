@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import messagebox
 
 import version
-from app import update
+from app import origins, update
 from app.web_api import server_service
 
 root = tk.Tk()
@@ -17,8 +17,9 @@ class ViinSignUI:
     def __init__(self, data=None):
         data = data or {}
         self._root = root
+        self._reviewing = False
         self.window_width = data.get('window_width', 500)
-        self.window_height = data.get('window_height', 300)
+        self.window_height = data.get('window_height', 400)
         self.min_width = data.get('min_width', self.window_width)
         self.min_height = data.get('min_width', self.window_height)
 
@@ -76,6 +77,53 @@ class ViinSignUI:
                     self._update_with_progress_ui(data)
         btn_check_for_update = tk.Button(text="Check for update", command=_check_for_update)
         btn_check_for_update.pack(pady=5)
+
+        self._render_allowed_websites()
+        self._poll_origins()
+
+    def _render_allowed_websites(self):
+        frame = tk.LabelFrame(self._root, text="Websites allowed to sign with this computer")
+        frame.pack(fill='x', padx=15, pady=10)
+        self._allowed_list = tk.Listbox(frame, height=4, exportselection=False)
+        self._allowed_list.pack(side='left', fill='x', expand=True, padx=5, pady=5)
+
+        def _remove_selected():
+            for index in self._allowed_list.curselection():
+                origins.remove(self._allowed_list.get(index))
+            self._refresh_allowed_list()
+
+        tk.Button(frame, text="Remove", command=_remove_selected).pack(side='right', padx=5)
+        self._refresh_allowed_list()
+
+    def _refresh_allowed_list(self):
+        current = origins.allowed()
+        if list(self._allowed_list.get(0, 'end')) != current:
+            self._allowed_list.delete(0, 'end')
+            for origin in current:
+                self._allowed_list.insert('end', origin)
+
+    def _ask_origin(self, origin):
+        self._root.deiconify()
+        self._root.lift()
+        return messagebox.askyesno(
+            "Viindoo Sign Client",
+            f"This website asks to use the digital signatures of this computer:\n\n{origin}\n\n"
+            "Allow it only if you opened it yourself and you trust it.",
+            icon='warning', default='no',
+        )
+
+    def _poll_origins(self):
+        """Ask about the websites that tried to sign, the API process leaves them in a file."""
+        if not self._reviewing:  # the question below keeps the window loop running
+            self._reviewing = True
+            try:
+                origins.review_pending(self._ask_origin)
+                self._refresh_allowed_list()
+            except Exception:
+                _logger.exception('Cannot review the websites waiting for permission')
+            finally:
+                self._reviewing = False
+        self._root.after(1000, self._poll_origins)
 
     def _update_with_progress_ui(self, updating_data):
         progress_window = tk.Toplevel(self._root)
