@@ -5,16 +5,10 @@ files in data_dir: the allowed origins, the origin waiting for the user's answer
 the user declined recently. Any website can make the client ask, so the asking is bounded: one
 question at a time, and no new question about an origin the user just declined.
 """
-import json
-import logging
-import os
 import re
-import tempfile
 import time
 
-from app import utils
-
-_logger = logging.getLogger(__name__)
+from app import datafiles
 
 ALLOWED_FILE = 'allowed_origins.json'
 PENDING_FILE = 'pending_origins.json'
@@ -27,7 +21,6 @@ DECLINED_SECONDS = 10 * 60  # no new question about an origin the user declined
 ALLOWED, QUEUED, BUSY, DECLINED, INVALID = 'allowed', 'queued', 'busy', 'declined', 'invalid'
 
 _ORIGIN_RE = re.compile(r'^https?://[^/\s?#]+$')
-_untrusted_logged = set()
 
 
 def _now():
@@ -40,51 +33,9 @@ def normalize(origin):
     return origin if _ORIGIN_RE.match(origin) else None
 
 
-def _path(name):
-    return os.path.join(utils.data_dir_path, name)
-
-
-def _trusted(path):
-    """On posix a file that another user could have written must not allow anybody to sign.
-
-    On Windows data_dir is in the user's own folder, which other users cannot write."""
-    if os.name != 'posix':
-        return True
-    try:
-        for checked in (path, os.path.dirname(path)):
-            info = os.stat(checked)
-            if info.st_uid != os.getuid() or info.st_mode & 0o022:
-                if checked not in _untrusted_logged:
-                    _untrusted_logged.add(checked)
-                    _logger.warning('%s is writable by other users, the allowed websites are ignored', checked)
-                return False
-    except OSError:
-        return False
-    return True
-
-
-def _read(name):
-    path = _path(name)
-    if not os.path.exists(path) or not _trusted(path):
-        return None
-    try:
-        with open(path, encoding='utf-8') as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return None
-
-
-def _write(name, data):
-    utils.ensure_data_dir()
-    fd, tmp = tempfile.mkstemp(dir=utils.data_dir_path, suffix='.tmp')
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            json.dump(data, f, indent=2, sort_keys=True)
-        os.replace(tmp, _path(name))
-    except BaseException:
-        if os.path.exists(tmp):
-            os.remove(tmp)
-        raise
+_path = datafiles.path
+_read = datafiles.read
+_write = datafiles.write
 
 
 def allowed():

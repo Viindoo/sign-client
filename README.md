@@ -2,7 +2,7 @@
 
 <div align="center">
 
-![Viindoo Sign Client](https://img.shields.io/badge/Version-0.2.0-blue.svg)
+![Viindoo Sign Client](https://img.shields.io/badge/Version-0.2.1-blue.svg)
 ![Python](https://img.shields.io/badge/Python-3.10%20--%203.14-green.svg)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)
 
@@ -28,7 +28,7 @@
 - **🌐 Cross-Platform**: Native support for Windows, Linux, and macOS
 - **⚡ Real-time Integration**: WebSocket API for seamless Odoo connectivity
 - **🎨 User-Friendly**: Clean, intuitive desktop interface
-- **🔄 Auto-Updates**: Built-in update mechanism
+- **🔄 Auto-Updates**: Checks for a new release on start and every 12 hours, and updates in one click
 - **📄 PDF Support**: Full PDF signing with visual signatures and timestamps
 
 ---
@@ -168,6 +168,12 @@ The first time an Odoo website asks to sign, the client refuses and the Viindoo 
 Click **Yes**, then sign again in Odoo. This stops other websites from signing with your certificates.
 The allowed websites are listed in the client window; select one and click **Remove** to take the permission back.
 
+### Updates
+
+The client looks for a new [release](https://github.com/Viindoo/sign-client/releases) when it starts and every 12 hours, and the window asks **"Version X is available. Update now?"**. Click **Yes** to install it, or **No** to be asked again at the next check. **Check for update** in the window checks at once. Restart the client after an update.
+
+A release the maintainers mark as **required** (a security fix, for example) pauses signing and the listing of certificates until it is installed: Odoo shows *"Update Viindoo Sign Client to X: open its window and click Update."* and the window shows **Update now**. A client that cannot reach GitHub (offline, rate limited) is never blocked and tries again 30 minutes later.
+
 ### API Endpoints
 
 - `GET /version`: the version of the client
@@ -175,9 +181,20 @@ The allowed websites are listed in the client window; select one and click **Rem
 
 ---
 
+## 📦 Releasing
+
+1. Set `__version__` and `__version_info__` in `version.py` and the version badge above, merge, then push the tag (`v0.2.1` or `0.2.1`). `release.yml` builds `Viindoo-Sign-Client-Setup.exe` and creates the release with generated notes (or attaches the installer to a release that already exists).
+2. Installed clients compare the numbers of the latest release (`0.10.0` is newer than `0.2.0`) with their own version.
+3. **Required update**: put the marker `[required-update]` alone on a line of the release notes, for example in **Edit release** on GitHub, or in the notes of the release you create yourself before pushing the tag. The marker is case-insensitive and also accepted as `[required update]`. Remove the line to make the release optional again. A sentence that only contains the words is not a marker, so generated notes never trigger it by accident.
+4. Only the notes of the **latest** release count: a later release replaces an earlier one, so repeat the marker in it when the fix is still needed.
+
+Clients see the marker at their next check, which is within 12 hours, or when they start, or when the user clicks **Check for update**.
+
+---
+
 ## 🐛 Troubleshooting
 
-Check the log file at `data_dir/log.txt` for detailed error logs.
+Check the log file at `data_dir/log.txt` for detailed error logs, including the checks for a new release that could not reach GitHub.
 
 When a release changes the libraries, the client installs them the next time it starts.
 
